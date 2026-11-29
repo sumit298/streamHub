@@ -68,7 +68,7 @@ export default function RootLayout({
           </AuthProvider>
           </QueryProvider>
         </ErrorBoundary>
-        <Toaster />
+        <Toaster containerStyle={{ top: 72 }} />
       </body>
     </html>
   );

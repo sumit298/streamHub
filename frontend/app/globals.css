@@ -159,11 +159,39 @@
   animation: fadeIn 0.4s ease-out; 
 }
 
-@utility scrollbar-thin {
-  &::-webkit-scrollbar { width: 6px; height: 6px; }
-  &::-webkit-scrollbar-track { background: transparent; }
-  &::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.08); border-radius: 3px; }
-  &::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.16); }
+/* Scrollbars: accent blue on every scrollable element */
+@layer base {
+  /* Chrome, Edge, Safari */
+  *::-webkit-scrollbar { width: 8px; height: 8px; }
+  *::-webkit-scrollbar-track {
+    background: rgba(14, 165, 233, 0.05);
+    border-radius: 9999px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: rgba(14, 165, 233, 0.35);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: rgba(14, 165, 233, 0.7);
+    background-clip: padding-box;
+  }
+  *::-webkit-scrollbar-corner { background: transparent; }
+
+  /* Firefox (no ::-webkit-scrollbar support) */
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: rgba(14, 165, 233, 0.45) transparent;
+    }
+  }
+}
+
+/* For rows that scroll sideways (chips, tabs): still scrollable, no visible bar */
+@utility scrollbar-hidden {
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
 }
 
 /* Notification Animations */
@@ -233,22 +261,4 @@
 
 .animate-fadeIn {
   animation: fadeIn 0.3s ease-out;
-}
-
-/* Custom Scrollbar */
-.custom-scrollbar::-webkit-scrollbar {
-  width: 6px;
-}
-
-.custom-scrollbar::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.08);
-  border-radius: 3px;
-}
-
-.custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.16);
 }

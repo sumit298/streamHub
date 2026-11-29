@@ -4,7 +4,7 @@ import { Button } from "./button";
 import Link from "next/link";
 import { CreateStreamDialog } from "../CreateStreamDialog";
 import { useAuth } from "@/lib/AuthContext";
-import { NotificationBell } from "../NotificationBell";
+import { NotificationBell } from "../notifications/NotificationBell";
 import { Sidebar } from "../Sidebar";
 import { getAvatarUrl } from "@/lib/avatar";
 
@@ -44,7 +44,7 @@ export const Navbar = () => {
                 <span className="hidden sm:inline">Go Live</span>
                 <span className="sm:hidden">Live</span>
               </Button>
-              <NotificationBell />
+              {user && <NotificationBell />}
               <Link
                 href="/profile"
                 title={user?.username || "Profile"}
