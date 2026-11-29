@@ -1,6 +1,7 @@
 "use client";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/AuthContext";
+import { getApiErrorMessage } from "@/lib/apiError";
 
 interface FollowButtonProps {
   userId: string;
@@ -28,7 +29,7 @@ export const FollowButton = ({ userId, onFollowChange }: FollowButtonProps) => {
       onFollowChange?.(next);
     },
     onError: (error: any) => {
-      alert(error.response?.data?.error || "Failed to update follow status");
+      alert(getApiErrorMessage(error, "Failed to update follow status"));
     },
   });
 

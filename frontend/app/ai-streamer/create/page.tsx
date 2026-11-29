@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/AuthContext";
+import { getApiErrorMessage } from "@/lib/apiError";
 import { Navbar } from "@/components/ui/Navbar";
 import { Sidebar } from "@/components/Sidebar";
 import toast from "react-hot-toast";
@@ -37,7 +38,7 @@ export default function CreateAIStreamer() {
       toast.success("AI Streamer is live!");
       router.push(`/watch/${data.streamId}`);
     } catch (err: any) {
-      toast.error(err.response?.data?.error || "Failed to start AI streamer");
+      toast.error(getApiErrorMessage(err, "Failed to start AI streamer"));
     } finally {
       setLoading(false);
     }
