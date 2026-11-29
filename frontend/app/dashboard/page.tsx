@@ -1,14 +1,33 @@
 "use client";
-import { Sidebar } from "@/components/Sidebar";
-import { Navbar } from "@/components/ui/Navbar";
+
 import { useEffect, useState } from "react";
-import { useAuth, api } from "@/lib/AuthContext";
+import Link from "next/link";
 import type { AxiosError } from "axios";
 import { io, Socket } from "socket.io-client";
-import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { useRef } from "react";
 import toast from "react-hot-toast";
+import {
+  Bot,
+  ChevronRight,
+  Clock,
+  Eye,
+  MessageSquare,
+  Square,
+  Tv,
+  Video,
+  VideoOff,
+} from "lucide-react";
+import { Sidebar } from "@/components/Sidebar";
+import { StatTile, type StatTileProps } from "@/components/StatTile";
+import { Navbar } from "@/components/ui/Navbar";
+import { useAuth, api } from "@/lib/AuthContext";
+import { getAvatarUrl } from "@/lib/avatar";
+import { getCategoryStyle } from "@/lib/categories";
+import { getUserId } from "@/lib/notifications/hooks";
+import { cn } from "@/lib/utils";
+
+const SOCKET_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
+const ACTIVE_AI_STREAMER_STORAGE_KEY = "activeAIStreamer";
 
 interface Stream {
   id: string;
@@ -19,7 +38,8 @@ interface Stream {
   status: string;
   createdAt: string;
   thumbnail?: string;
-  userId?: { _id: string; username: string; avatar?: string };
+  // Either the owner's id, or the owner populated as an object
+  userId?: string | { _id: string; username: string; avatar?: string };
   stats?: {
     viewers: number;
     peakViewers: number;
@@ -29,396 +49,395 @@ interface Stream {
   streamer?: { username: string };
 }
 
-const getCategoryColor = (category?: string) => {
-  const colors: Record<string, string> = {
-    gaming: "bg-purple-500/20 text-purple-300 border-purple-500/30",
-    music: "bg-pink-500/20 text-pink-300 border-pink-500/30",
-    art: "bg-blue-500/20 text-blue-300 border-blue-500/30",
-    technology: "bg-cyan-500/20 text-cyan-300 border-cyan-500/30",
-    education: "bg-green-500/20 text-green-300 border-green-500/30",
-    entertainment: "bg-yellow-500/20 text-yellow-300 border-yellow-500/30",
-    sports: "bg-orange-500/20 text-orange-300 border-orange-500/30",
-    general: "bg-gray-500/20 text-gray-300 border-gray-500/30",
-  };
-  return colors[category?.toLowerCase() ?? ""] || colors.general;
-};
+interface ActiveAIStreamer {
+  streamerId: string;
+  streamId: string;
+}
 
-const formatDuration = (ms: number) => {
-  if (!ms) return "—";
-  const h = Math.floor(ms / 3600000);
-  const m = Math.floor((ms % 3600000) / 60000);
-  if (h > 0) return `${h}h ${m}m`;
-  return `${m}m`;
-};
+// "3h 25m", "25m", or "0m"
+function formatDuration(milliseconds: number | undefined): string {
+  const safeMilliseconds = milliseconds || 0;
+  const hours = Math.floor(safeMilliseconds / 3600000);
+  const minutes = Math.floor((safeMilliseconds % 3600000) / 60000);
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  return `${minutes}m`;
+}
+
+function getStreamOwnerId(stream: Stream): string | undefined {
+  return typeof stream.userId === "string" ? stream.userId : stream.userId?._id;
+}
 
 const Dashboard = () => {
+  const { user } = useAuth();
+  const userId = getUserId(user);
   const [viewerCounts, setViewerCounts] = useState<Record<string, number>>({});
   const [socket, setSocket] = useState<Socket | null>(null);
-  const [activeAIStreamer, setActiveAIStreamer] = useState<{
-    streamerId: string;
-    streamId: string;
-  } | null>(null);
-  const [stoppingAI, setStoppingAI] = useState(false);
-  const { user, getSocketAuth } = useAuth();
-  const router = useRouter();
-  const socketInitialized = useRef(false);
+  const [activeAIStreamer, setActiveAIStreamer] = useState<ActiveAIStreamer | null>(null);
+  const [isStoppingAIStreamer, setIsStoppingAIStreamer] = useState(false);
 
-  const {
-    data: streamsData,
-    isLoading: loading,
-    error: streamsError,
-    refetch: refetchStreams,
-  } = useQuery<Stream[]>({
+  const streamsQuery = useQuery<Stream[]>({
     queryKey: ["dashboard-streams"],
     queryFn: () =>
       api
-        .get(`/api/streams?status=pending`)
-        .then((res) => res.data.streams || []),
+        .get("/api/streams?status=pending")
+        .then((response) => response.data.streams || []),
+    // Don't retry when the server says "too many requests"
     retry: (failureCount, error) =>
-      (error as AxiosError)?.response?.status === 429
-        ? false
-        : failureCount < 1,
+      (error as AxiosError)?.response?.status === 429 ? false : failureCount < 1,
   });
 
-  const { data: stats } = useQuery({
+  const statsQuery = useQuery({
     queryKey: ["dashboard-stats"],
-    queryFn: async () => {
-      try {
-        const res = await api.get(`/api/auth/me/stats`);
-        return res.data.stats || {};
-      } catch (error) {
-        console.error("[DASHBOARD] Failed to load stats:", error);
-        return {};
-      }
-    },
+    queryFn: () =>
+      api.get("/api/auth/me/stats").then((response) => response.data.stats || {}),
   });
 
+  const streams = streamsQuery.data || [];
+  const stats = statsQuery.data;
+  const isRateLimited =
+    (streamsQuery.error as AxiosError | null)?.response?.status === 429;
+
+  // An AI streamer started from this browser is remembered in localStorage
   useEffect(() => {
-    const stored = localStorage.getItem("activeAIStreamer");
-    if (stored) {
-      try {
-        setActiveAIStreamer(JSON.parse(stored));
-      } catch {
-        localStorage.removeItem("activeAIStreamer");
-      }
+    const storedAIStreamer = localStorage.getItem(ACTIVE_AI_STREAMER_STORAGE_KEY);
+    if (!storedAIStreamer) return;
+    try {
+      setActiveAIStreamer(JSON.parse(storedAIStreamer));
+    } catch {
+      localStorage.removeItem(ACTIVE_AI_STREAMER_STORAGE_KEY);
     }
   }, []);
 
   const stopAIStreamer = async () => {
     if (!activeAIStreamer) return;
-    setStoppingAI(true);
+    setIsStoppingAIStreamer(true);
     try {
       await api.post(`/api/ai-streamer/${activeAIStreamer.streamerId}/stop`);
-      localStorage.removeItem("activeAIStreamer");
+      localStorage.removeItem(ACTIVE_AI_STREAMER_STORAGE_KEY);
       setActiveAIStreamer(null);
       toast.success("AI Streamer stopped");
-    } catch (err: any) {
-      if (err.response?.status === 404 || err.response?.status === 403) {
-        localStorage.removeItem("activeAIStreamer");
+    } catch (error: any) {
+      // 404 / 403: it is already gone or not ours, so just forget it
+      if (error.response?.status === 404 || error.response?.status === 403) {
+        localStorage.removeItem(ACTIVE_AI_STREAMER_STORAGE_KEY);
         setActiveAIStreamer(null);
       } else {
         toast.error("Failed to stop AI streamer");
       }
     } finally {
-      setStoppingAI(false);
+      setIsStoppingAIStreamer(false);
     }
   };
 
-  const streams = streamsData || [];
-  const error = streamsError
-    ? (streamsError as AxiosError)?.response?.status === 429
-      ? "Too many requests — please wait a moment and retry."
-      : "Failed to load streams"
-    : null;
-
+  // One socket for live viewer counts, while the user is logged in
   useEffect(() => {
-    if (socketInitialized.current) {
-      console.log("[DASHBOARD] Socket already initialized, skipping");
-      return;
-    }
+    if (!userId) return;
 
-    // Only initialize socket when user is authenticated
-    if (!user) {
-      console.log("[DASHBOARD] User not loaded yet, waiting...");
-      return;
-    }
-
-    socketInitialized.current = true;
-    const authData = getSocketAuth();
-
-    console.log("[DASHBOARD] Initializing socket with auth:", !!authData.token);
-
-    const newSocket = io(
-      process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001",
-      {
-        transports: ["websocket", "polling"],
-        auth: authData,
-      },
-    );
-
-    newSocket.on(
-      "viewer-count",
-      ({ streamId, count }: { streamId: string; count: number }) => {
-        setViewerCounts((prev) => ({ ...prev, [streamId]: count }));
-      },
-    );
-
-    newSocket.on("notification", (notification: { type: string }) => {
-      if (notification.type === "stream-live") refetchStreams();
+    const dashboardSocket = io(SOCKET_URL, {
+      withCredentials: true,
+      transports: ["websocket", "polling"],
+      // A function runs on every (re)connect, so it always sends the current token
+      auth: (sendAuth) =>
+        sendAuth({ token: sessionStorage.getItem("accessToken") }),
     });
 
-    setSocket(newSocket);
-    return () => {
-      newSocket.close();
-    };
-  }, [user, getSocketAuth]);
+    dashboardSocket.on(
+      "viewer-count",
+      ({ streamId, count }: { streamId: string; count: number }) => {
+        setViewerCounts((previousCounts) => ({ ...previousCounts, [streamId]: count }));
+      },
+    );
 
+    // Someone went live: reload the list so their stream shows up
+    dashboardSocket.on("notification:new", (notification: { type: string }) => {
+      if (notification.type === "stream-live") streamsQuery.refetch();
+    });
+
+    setSocket(dashboardSocket);
+    return () => {
+      dashboardSocket.close();
+      setSocket(null);
+    };
+    // streamsQuery.refetch is stable; only a new user needs a new socket
+  }, [userId]);
+
+  // Ask for viewer count updates of the live streams on this page
   useEffect(() => {
-    if (socket && streams.length > 0) {
-      streams.forEach((stream: Stream) => {
-        if (stream.isLive)
-          socket.emit("subscribe-viewer-count", { streamId: stream.id });
-      });
+    if (!socket) return;
+    for (const stream of streams) {
+      if (stream.isLive) {
+        socket.emit("subscribe-viewer-count", { streamId: stream.id });
+      }
     }
   }, [socket, streams]);
 
-  const statCards = [
+  const statTiles: StatTileProps[] = [
     {
-      label: "Total Streams",
-      value: stats?.totalStreams ?? "—",
-      color: "text-emerald-400",
+      label: "Streams",
+      value: stats ? (stats.totalStreams ?? 0).toLocaleString() : "—",
+      icon: Video,
+      color: "red",
     },
     {
-      label: "Total Views",
-      value: stats?.totalViews ?? "—",
-      color: "text-blue-400",
+      label: "Total views",
+      value: stats ? (stats.totalViews ?? 0).toLocaleString() : "—",
+      icon: Eye,
+      color: "blue",
     },
     {
-      label: "Time Streamed",
+      label: "Time streamed",
       value: stats ? formatDuration(stats.totalStreamTime) : "—",
-      color: "text-purple-400",
+      icon: Clock,
+      color: "green",
     },
     {
-      label: "Chat Messages",
-      value: stats?.totalChatMessages ?? "—",
-      color: "text-pink-400",
+      label: "Chat messages",
+      value: stats ? (stats.totalChatMessages ?? 0).toLocaleString() : "—",
+      icon: MessageSquare,
+      color: "amber",
     },
   ];
 
   return (
-    <div className="flex flex-col h-screen bg-background">
+    <div className="flex h-screen flex-col bg-background">
       <Navbar />
       <div className="flex flex-1 overflow-hidden">
         <div className="hidden lg:block">
           <Sidebar />
         </div>
         <main className="flex-1 overflow-y-auto">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+          <div className="mx-auto max-w-7xl space-y-8 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
             {/* Header */}
-            <div>
-              <h1 className="text-3xl font-extrabold text-text-primary mb-1">
-                Welcome back, {user?.username || "User"}!
-              </h1>
-              <p className="text-text-tertiary">
-                Here's how your channel is doing
-              </p>
+            <div className="flex items-center gap-4">
+              <img
+                src={getAvatarUrl(user?.avatar, user?.username)}
+                alt=""
+                className="h-12 w-12 flex-shrink-0 rounded-full border-2 border-border bg-elevated object-cover sm:h-14 sm:w-14"
+              />
+              <div className="min-w-0">
+                <h1 className="truncate text-2xl font-extrabold text-text-primary sm:text-3xl">
+                  Welcome back, {user?.username || "User"}!
+                </h1>
+                <p className="text-sm text-text-tertiary sm:text-base">
+                  Here&apos;s how your channel is doing
+                </p>
+              </div>
             </div>
 
-            {/* Stats cards */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-              {statCards.map((s) => (
-                <div
-                  key={s.label}
-                  className="bg-surface border border-border rounded-xl p-5 card-hover"
-                >
-                  <div className={`text-2xl font-extrabold mb-1 ${s.color}`}>
-                    {s.value}
-                  </div>
-                  <div className="text-xs font-semibold uppercase tracking-wider text-text-muted">
-                    {s.label}
-                  </div>
-                </div>
+            {/* Stats */}
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              {statTiles.map((statTile) => (
+                <StatTile key={statTile.label} {...statTile} />
               ))}
             </div>
 
-            {/* Active AI Streamer */}
+            {/* Active AI streamer */}
             {activeAIStreamer && (
-              <div className="bg-surface border border-primary/30 rounded-xl p-5 flex items-center justify-between gap-4">
+              <div className="flex flex-col gap-4 rounded-xl border border-primary/30 bg-linear-to-r from-primary/10 to-surface p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-primary/20 flex items-center justify-center text-xl">
-                    🤖
-                  </div>
+                  <span className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-full bg-primary/20 text-accent-blue">
+                    <Bot className="h-5 w-5" />
+                  </span>
                   <div>
-                    <p className="font-semibold text-text-primary">
+                    <p className="flex items-center gap-2 font-semibold text-text-primary">
+                      <span className="live-dot h-2 w-2 rounded-full bg-accent-red" />
                       AI Streamer is live
                     </p>
-                    <button
-                      onClick={() =>
-                        router.push(`/watch/${activeAIStreamer.streamId}`)
-                      }
-                      className="text-xs text-primary hover:underline"
+                    <Link
+                      href={`/watch/${activeAIStreamer.streamId}`}
+                      className="mt-0.5 inline-flex items-center gap-0.5 text-sm text-accent-blue transition-colors hover:text-accent-hover"
                     >
-                      Watch stream →
-                    </button>
+                      Watch stream
+                      <ChevronRight className="h-4 w-4" />
+                    </Link>
                   </div>
                 </div>
                 <button
+                  type="button"
                   onClick={stopAIStreamer}
-                  disabled={stoppingAI}
-                  className="px-4 py-2 bg-accent-red hover:bg-accent-red/80 text-white rounded-lg font-semibold text-sm transition disabled:opacity-50"
+                  disabled={isStoppingAIStreamer}
+                  className="flex items-center justify-center gap-2 rounded-lg border border-accent-red/30 px-4 py-2 text-sm font-semibold text-accent-red transition-colors hover:bg-accent-red/10 disabled:opacity-50"
                 >
-                  {stoppingAI ? "Stopping..." : "Stop AI"}
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                  {isStoppingAIStreamer ? "Stopping..." : "Stop AI streamer"}
                 </button>
               </div>
             )}
 
-            {/* Live / Pending streams */}
-            <div>
-              <div className="flex items-center justify-between mb-4">
-                <h2 className="text-xl font-bold text-text-primary">
-                  Your Streams
+            {/* Live and pending streams */}
+            <section>
+              <div className="mb-4 flex items-center justify-between gap-3">
+                <h2 className="flex items-center gap-2 text-xl font-bold text-text-primary">
+                  Streams
+                  {streams.length > 0 && (
+                    <span className="rounded-full bg-elevated px-2 py-0.5 text-xs font-medium text-text-muted">
+                      {streams.length}
+                    </span>
+                  )}
                 </h2>
-                <a
+                <Link
                   href="/browse"
-                  className="text-primary hover:text-accent-blue text-sm font-semibold transition"
+                  className="inline-flex items-center gap-0.5 text-sm font-semibold text-accent-blue transition-colors hover:text-accent-hover"
                 >
-                  Browse all →
-                </a>
+                  Browse all
+                  <ChevronRight className="h-4 w-4" />
+                </Link>
               </div>
-              {error ? (
-                <div className="text-center py-10">
-                  <p className="text-accent-red">{error}</p>
+
+              {streamsQuery.isError ? (
+                <div className="py-10 text-center">
+                  <p className="text-accent-red">
+                    {isRateLimited
+                      ? "Too many requests. Please wait a moment and retry."
+                      : "Failed to load streams"}
+                  </p>
                   <button
-                    onClick={() => refetchStreams()}
-                    className="mt-3 px-4 py-2 btn-primary rounded-lg text-sm"
+                    type="button"
+                    onClick={() => streamsQuery.refetch()}
+                    className="btn-primary mt-3 rounded-lg px-4 py-2 text-sm"
                   >
                     Retry
                   </button>
                 </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                  {loading ? (
-                    Array.from({ length: 4 }).map((_, i) => (
-                      <div
-                        key={i}
-                        className="bg-surface rounded-xl border border-border overflow-hidden"
-                      >
-                        <div className="aspect-video shimmer" />
-                        <div className="p-4 space-y-3">
-                          <div className="h-4 rounded w-3/4 shimmer" />
-                          <div className="h-3 rounded w-1/2 shimmer" />
+              ) : streamsQuery.isLoading ? (
+                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  {Array.from({ length: 4 }).map((_, skeletonIndex) => (
+                    <div
+                      key={skeletonIndex}
+                      className="overflow-hidden rounded-xl border border-border bg-surface"
+                    >
+                      <div className="shimmer aspect-video" />
+                      <div className="flex gap-3 p-4">
+                        <div className="shimmer h-9 w-9 flex-shrink-0 rounded-full" />
+                        <div className="flex-1 space-y-2">
+                          <div className="shimmer h-4 w-3/4 rounded" />
+                          <div className="shimmer h-3 w-1/2 rounded" />
                         </div>
                       </div>
-                    ))
-                  ) : streams.length > 0 ? (
-                    streams.map((stream: Stream) => {
-                      const isMyStream =
-                        stream.userId === user?.id ||
-                        stream.userId?._id === user?.id ||
-                        stream.userId?.toString() === user?.id;
-                      return (
-                        <div
-                          key={stream._id}
-                          onClick={() =>
-                            router.push(
-                              isMyStream
-                                ? `/stream/${stream.id}`
-                                : `/watch/${stream.id}`,
-                            )
-                          }
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ")
-                              router.push(
-                                isMyStream
-                                  ? `/stream/${stream.id}`
-                                  : `/watch/${stream.id}`,
-                              );
-                          }}
-                          role="button"
-                          tabIndex={0}
-                          className="bg-surface rounded-xl border-2 border-primary/30 overflow-hidden card-hover cursor-pointer"
-                        >
-                          <div className="aspect-video bg-elevated relative">
-                            {stream.thumbnail ? (
-                              <>
-                                <img
-                                  src={stream.thumbnail}
-                                  alt={stream.title}
-                                  className="w-full h-full object-cover"
-                                />
-                                <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
-                              </>
-                            ) : (
-                              <div className="w-full h-full flex items-center justify-center text-text-muted text-sm">
-                                No Preview
-                              </div>
-                            )}
-                            {stream.isLive ? (
-                              <span className="absolute top-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-accent-red px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-white live-glow">
-                                <span className="h-1.5 w-1.5 rounded-full bg-white live-dot" />
-                                LIVE
-                              </span>
-                            ) : (
-                              <span className="absolute top-3 left-3 bg-yellow-600/90 backdrop-blur-md text-white px-2.5 py-1 text-[10px] rounded-full font-bold uppercase tracking-wider">
-                                PENDING
-                              </span>
-                            )}
-                          </div>
-                          <div className="p-3">
-                            <h3 className="font-semibold truncate text-sm text-text-primary">
-                              {stream.title}
-                            </h3>
-                            <p className="text-xs text-text-tertiary mt-0.5">
-                              by {stream.streamer?.username || "Unknown"}
-                            </p>
-                            <div className="flex items-center justify-between mt-1.5">
-                              <p className="text-xs text-text-muted">
-                                {stream.isLive
-                                  ? `${viewerCounts[stream.id] ?? stream.stats?.viewers ?? 0} watching`
-                                  : "Ready to start"}
-                              </p>
-                              <span
-                                className={`text-[10px] px-1.5 py-0.5 rounded-full capitalize border font-semibold ${getCategoryColor(stream.category)}`}
-                              >
-                                {stream.category}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })
-                  ) : (
-                    <div className="col-span-full bg-surface border-2 border-dashed border-border rounded-xl py-14 flex flex-col items-center gap-3 text-center">
-                      <svg
-                        className="w-12 h-12 text-text-muted"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={1.5}
-                          d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"
-                        />
-                      </svg>
-                      <p className="text-text-secondary font-medium">
-                        No streams yet
-                      </p>
-                      <p className="text-text-muted text-sm">
-                        Click "Go Live" in the navbar to create your first
-                        stream
-                      </p>
                     </div>
-                  )}
+                  ))}
+                </div>
+              ) : streams.length === 0 ? (
+                <div className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-border bg-surface py-14 text-center">
+                  <VideoOff className="mb-1 h-10 w-10 text-text-muted" />
+                  <p className="font-medium text-text-secondary">No streams right now</p>
+                  <p className="px-4 text-sm text-text-muted">
+                    Click &quot;Go Live&quot; in the navbar to start your first stream
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  {streams.map((stream) => (
+                    <DashboardStreamCard
+                      key={stream._id}
+                      stream={stream}
+                      isMyStream={getStreamOwnerId(stream) === userId}
+                      liveViewerCount={viewerCounts[stream.id]}
+                    />
+                  ))}
                 </div>
               )}
-            </div>
+            </section>
           </div>
         </main>
       </div>
     </div>
   );
 };
+
+// One stream on the dashboard. Your own stream opens the studio; others open the watch page.
+function DashboardStreamCard({
+  stream,
+  isMyStream,
+  liveViewerCount,
+}: {
+  stream: Stream;
+  isMyStream: boolean;
+  liveViewerCount: number | undefined;
+}) {
+  const streamerName = stream.streamer?.username || "Unknown";
+  const streamHref = isMyStream ? `/stream/${stream.id}` : `/watch/${stream.id}`;
+
+  return (
+    <Link
+      href={streamHref}
+      className={cn(
+        "group card-hover block overflow-hidden rounded-xl border bg-surface",
+        isMyStream ? "border-primary/40" : "border-border",
+      )}
+    >
+      <div className="relative aspect-video overflow-hidden bg-elevated">
+        {stream.thumbnail ? (
+          <>
+            <img
+              src={stream.thumbnail}
+              alt={stream.title}
+              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+            />
+            <div className="absolute inset-0 bg-linear-to-t from-black/60 via-transparent to-transparent" />
+          </>
+        ) : (
+          <div className="flex h-full w-full items-center justify-center text-text-muted">
+            <Tv className="h-8 w-8" />
+          </div>
+        )}
+
+        {stream.isLive ? (
+          <span className="live-glow absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-accent-red px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-white">
+            <span className="live-dot h-1.5 w-1.5 rounded-full bg-white" />
+            Live
+          </span>
+        ) : (
+          <span className="absolute left-3 top-3 rounded-full bg-amber-500/90 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-white backdrop-blur-md">
+            Pending
+          </span>
+        )}
+
+        {isMyStream && (
+          <span className="absolute right-3 top-3 rounded-full bg-primary/90 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-white backdrop-blur-md">
+            Yours
+          </span>
+        )}
+
+        <span className="absolute bottom-3 left-3 inline-flex items-center gap-1 rounded-md bg-black/70 px-2 py-1 text-xs text-white backdrop-blur-md">
+          {stream.isLive ? (
+            <>
+              <Eye className="h-3.5 w-3.5" />
+              {liveViewerCount ?? stream.stats?.viewers ?? 0} watching
+            </>
+          ) : isMyStream ? (
+            "Ready to start"
+          ) : (
+            "Starting soon"
+          )}
+        </span>
+      </div>
+
+      <div className="flex gap-3 p-4">
+        <img
+          src={getAvatarUrl(undefined, streamerName)}
+          alt=""
+          className="h-9 w-9 flex-shrink-0 rounded-full border border-border bg-elevated"
+        />
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-sm font-semibold text-text-primary">
+            {stream.title}
+          </h3>
+          <p className="mt-0.5 truncate text-xs text-text-tertiary">{streamerName}</p>
+          {stream.category && (
+            <span
+              className={cn(
+                "mt-2 inline-block rounded-full px-2 py-0.5 text-[11px] font-medium capitalize",
+                getCategoryStyle(stream.category),
+              )}
+            >
+              {stream.category}
+            </span>
+          )}
+        </div>
+      </div>
+    </Link>
+  );
+}
 
 export default Dashboard;
