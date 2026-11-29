@@ -290,7 +290,7 @@ export default function ChatPanel({
     <div className="flex flex-col h-full bg-surface/50 backdrop-blur-sm rounded-2xl">
       
       
-      <div className="flex-1 overflow-y-auto py-2 space-y-1 scrollbar-thin">
+      <div className="flex-1 overflow-y-auto py-2 space-y-1">
         {messages.map((msg) => (
           <div key={msg.id} className={`group flex items-start py-1 gap-1 rounded ${msg.type === 'announce' ? 'bg-yellow-900/20 px-1' : 'hover:bg-elevated/50'}`}>
             <span className="text-xs text-text-muted shrink-0 w-12 text-right">
@@ -344,7 +344,7 @@ export default function ChatPanel({
       )}
       <div className="p-4 border-t border-border relative">
         {showSuggestions && filteredViewers.length > 0 && (
-          <div className="absolute bottom-full left-4 right-4 mb-2 bg-elevated rounded-lg border border-border shadow-card max-h-48 overflow-y-auto scrollbar-thin">
+          <div className="absolute bottom-full left-4 right-4 mb-2 bg-elevated rounded-lg border border-border shadow-card max-h-48 overflow-y-auto">
             {filteredViewers.map((viewer, idx) => (
               <button
                 key={viewer.id}

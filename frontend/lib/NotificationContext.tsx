@@ -1,150 +1,157 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
-import { useAuth } from "./AuthContext";
-import { io, Socket } from "socket.io-client";
+import { useEffect } from "react";
+import { useRouter } from "next/navigation";
+import { io } from "socket.io-client";
+import { useQueryClient } from "@tanstack/react-query";
 import toast from "react-hot-toast";
-import { Bell, X } from "lucide-react";
+import { api, useAuth } from "./AuthContext";
+import { NotificationToast } from "@/components/notifications/NotificationToast";
+import { getNotificationHref } from "./notifications/links";
+import {
+  AppNotificationSchema,
+  UnreadCountSchema,
+  type AppNotification,
+} from "./notifications/types";
+import {
+  getUserId,
+  notificationsQueryKey,
+  unreadCountQueryKey,
+} from "./notifications/hooks";
 
-interface NotificationContextType {
-  socket: Socket | null;
-}
+const SOCKET_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
+const RECONNECT_DELAY_IN_MILLISECONDS = 3000;
+const TOAST_DURATION_IN_MILLISECONDS = 6000;
 
-const NotificationContext = createContext<NotificationContextType>({
-  socket: null,
-});
-
+// Owns the notification socket. This is the ONLY place that listens to
+// notification socket events; components read the React Query hooks instead.
 export function NotificationProvider({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const [socket, setSocket] = useState<Socket | null>(null);
-  const { user, getSocketAuth } = useAuth();
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const router = useRouter();
+  const userId = getUserId(user);
 
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
 
-    const authData = getSocketAuth();
-    const newSocket = io(
-      process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001",
-      {
-        withCredentials: true,
-        transports: ["websocket", "polling"],
-        auth: authData,
-      },
-    );
+    let isEffectActive = true;
+    let reconnectTimeout: ReturnType<typeof setTimeout> | undefined;
 
-    newSocket.on("connect", () => {
-      console.log("✅ Notification socket connected, ID:", newSocket.id);
-      console.log("👤 User ID:", user._id || user.id);
+    const notificationSocket = io(SOCKET_URL, {
+      withCredentials: true,
+      transports: ["websocket", "polling"],
+      // A function runs on every (re)connect, so it always sends the current token
+      auth: (sendAuth) =>
+        sendAuth({ token: sessionStorage.getItem("accessToken") }),
     });
 
-    newSocket.on("connect_error", (error) => {
-      console.error("❌ Notification socket connection error:", error);
-    });
+    // Reload the lists and the badge from the server
+    const refreshNotifications = () =>
+      queryClient.invalidateQueries({
+        queryKey: notificationsQueryKey(userId),
+      });
 
-    newSocket.on("notification", (notification: any) => {
-      console.log("Received notification:", notification);
+    // A click on a toast or a desktop notification: mark it read, then open its page.
+    // The server answers with "notification:read", which refreshes the lists.
+    const openNotification = (notification: AppNotification) => {
+      if (notification.readAt === null) {
+        api
+          .patch("/api/notifications/read", { ids: [notification.id] })
+          .catch(() => undefined);
+      }
 
-      // Show animated toast notification
+      const notificationHref = getNotificationHref(notification);
+      if (notificationHref) router.push(notificationHref);
+    };
+
+    const showToast = (notification: AppNotification) => {
       toast.custom(
-        (t) => (
-          <div
-            className={`${
-              t.visible ? "animate-slideInRight" : "animate-slideOutRight"
-            } max-w-md w-full bg-gradient-to-r from-gray-800 to-gray-900 shadow-2xl rounded-xl pointer-events-auto flex ring-1 ring-white/10 backdrop-blur-sm overflow-hidden`}
-          >
-            <div className="flex-1 w-0 p-4">
-              <div className="flex items-start gap-3">
-                {notification.type === "stream-live" &&
-                notification.data?.streamerAvatar ? (
-                  <img
-                    src={
-                      notification.data.streamerAvatar.startsWith("http")
-                        ? notification.data.streamerAvatar
-                        : `https://api.dicebear.com/7.x/avataaars/svg?seed=${notification.data.streamerUsername}`
-                    }
-                    alt={notification.data.streamerUsername}
-                    className="w-10 h-10 rounded-full flex-shrink-0 ring-2 ring-red-500"
-                  />
-                ) : (
-                  <div className="flex-shrink-0 text-2xl">
-                    {notification.type === "stream-live" && "🔴"}
-                    {notification.type === "chat-mention" && "💬"}
-                    {notification.type === "new-follower" && "👤"}
-                  </div>
-                )}
-                <div className="flex-1">
-                  <div className="flex items-center gap-2 mb-1">
-                    {notification.type === "stream-live" && (
-                      <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse"></span>
-                    )}
-                    <p className="text-sm font-semibold text-white">
-                      {notification.title}
-                    </p>
-                  </div>
-                  <p className="text-sm text-gray-300 line-clamp-2">
-                    {notification.message}
-                  </p>
-                  {notification.data?.streamCategory && (
-                    <span className="inline-block text-xs bg-purple-500/20 text-purple-300 px-2 py-0.5 rounded-full mt-1">
-                      {notification.data.streamCategory}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-            <div className="flex border-l border-gray-700">
-              <button
-                onClick={() => toast.dismiss(t.id)}
-                className="w-full border border-transparent rounded-none rounded-r-xl p-4 flex items-center justify-center text-sm font-medium text-gray-400 hover:text-white transition-colors"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
+        (toastInstance) => (
+          <NotificationToast
+            notification={notification}
+            onOpen={(openedNotification) => {
+              toast.dismiss(toastInstance.id);
+              openNotification(openedNotification);
+            }}
+            onDismiss={() => toast.dismiss(toastInstance.id)}
+          />
         ),
         {
-          duration: 5000,
+          // The notification id keeps two different notifications from sharing one toast
+          id: notification.id,
+          duration: TOAST_DURATION_IN_MILLISECONDS,
           position: "top-right",
-          id: `notif-${notification.type}-${notification.data?.streamId || Date.now()}`,
         },
       );
+    };
 
-      // Trigger browser notification if permission granted
-      if (Notification.permission === "granted") {
-        new Notification(notification.title, {
-          body: notification.message,
-          icon: "/favicon.svg",
-          badge: "/favicon.svg",
-          tag: notification.type,
-          requireInteraction: false,
-        });
-      }
+    // Desktop notification, only when this tab is in the background
+    // and the user has allowed it (asked from the Activity page).
+    const showDesktopNotification = (notification: AppNotification) => {
+      if (document.visibilityState !== "hidden") return;
+      if (!("Notification" in window)) return;
+      if (Notification.permission !== "granted") return;
+
+      const desktopNotification = new Notification(notification.title, {
+        body: notification.message,
+        icon: "/favicon.svg",
+        tag: notification.id, // several tabs showing the same one collapse into one
+      });
+
+      desktopNotification.onclick = () => {
+        window.focus();
+        openNotification(notification);
+        desktopNotification.close();
+      };
+    };
+
+    // Runs on the first connect and on every reconnect: catches up on anything missed
+    notificationSocket.on("connect", refreshNotifications);
+
+    // The server rejects an expired token and socket.io does not retry that by itself.
+    // An API call makes AuthContext refresh the token; then we connect again.
+    notificationSocket.on("connect_error", (error) => {
+      if (!/token|auth/i.test(error.message)) return;
+
+      reconnectTimeout = setTimeout(async () => {
+        await api.get("/api/notifications/unread-count").catch(() => undefined);
+        if (isEffectActive) notificationSocket.connect();
+      }, RECONNECT_DELAY_IN_MILLISECONDS);
     });
 
-    setSocket(newSocket);
+    notificationSocket.on("notification:new", (payload: unknown) => {
+      refreshNotifications();
+
+      // Ignore anything that does not have the expected shape
+      const parsedNotification = AppNotificationSchema.safeParse(payload);
+      if (!parsedNotification.success) return;
+
+      showToast(parsedNotification.data);
+      showDesktopNotification(parsedNotification.data);
+    });
+
+    notificationSocket.on("notification:count", (payload: unknown) => {
+      const parsedUnreadCount = UnreadCountSchema.safeParse(payload);
+      if (!parsedUnreadCount.success) return;
+      queryClient.setQueryData(
+        unreadCountQueryKey(userId),
+        parsedUnreadCount.data,
+      );
+    });
+
+    // Something was marked read, here or in another tab
+    notificationSocket.on("notification:read", refreshNotifications);
 
     return () => {
-      newSocket.close();
+      isEffectActive = false;
+      clearTimeout(reconnectTimeout);
+      notificationSocket.close();
     };
-  }, [user?._id ?? user?.id]);
+  }, [userId, queryClient, router]);
 
-  // Request notification permission on mount
-  useEffect(() => {
-    if (typeof window !== "undefined" && "Notification" in window) {
-      if (Notification.permission === "default") {
-        Notification.requestPermission();
-      }
-    }
-  }, []);
-
-  return (
-    <NotificationContext.Provider value={{ socket }}>
-      {children}
-    </NotificationContext.Provider>
-  );
+  return <>{children}</>;
 }
-
-export const useNotifications = () => useContext(NotificationContext);
