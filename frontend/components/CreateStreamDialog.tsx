@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import toast from "react-hot-toast";
 import { Button } from "./ui/button";
 import { api } from "@/lib/AuthContext";
+import { getApiErrorMessage } from "@/lib/apiError";
 import { useRouter } from "next/navigation";
 
 
@@ -58,7 +59,7 @@ export const CreateStreamDialog = ({ open, onOpenChange }: CreateStreamDialogPro
             router.push(`/stream/${res.data.stream.id}`);
         },
         onError: (error: any) => {
-            toast.error(error.response?.data?.error || "Failed to create stream");
+            toast.error(getApiErrorMessage(error, "Failed to create stream"));
         },
     });
 

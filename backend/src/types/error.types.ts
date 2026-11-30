@@ -40,6 +40,14 @@ export class AppError extends Error {
     this.name = this.constructor.name;
     Error.captureStackTrace(this, this.constructor);
   }
+
+  // An Error's message is not included by JSON.stringify, so
+  // res.json({ error: appError }) used to send only { statusCode, name }.
+  // This adds the message to the fields that are already sent
+  // (statusCode, code, and extras like `errors` or `field`). The stack stays out.
+  toJSON() {
+    return { ...this, message: this.message };
+  }
 }
 
 export class ValidationError extends AppError {
@@ -134,10 +142,6 @@ export function normalizeError(error: unknown): AppError {
     return error.name === "TokenExpiredError"
       ? new TokenExpiredError()
       : new TokenInvalidError();
-  }
-
-  if (error instanceof Error) {
-    return new AppError(error.message);
   }
 
   return new AppError("An unknown error occurred");

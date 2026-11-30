@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/AuthContext";
+import { getApiErrorMessage } from "@/lib/apiError";
 import { Navbar } from "@/components/ui/Navbar";
 import { Sidebar } from "@/components/Sidebar";
 import toast from "react-hot-toast";
@@ -35,7 +36,7 @@ export default function CreateAIPodcast() {
       router.push(`/ai-podcast/${data.podcastId}`);
     } catch (error: any) {
       console.error("Failed to create podcast:", error);
-      toast.error(error.response?.data?.error || "Failed to create podcast");
+      toast.error(getApiErrorMessage(error, "Failed to create podcast"));
     } finally {
       setIsGenerating(false);
     }
