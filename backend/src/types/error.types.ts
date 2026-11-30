@@ -144,9 +144,7 @@ export function normalizeError(error: unknown): AppError {
       : new TokenInvalidError();
   }
 
-  if (error instanceof Error) {
-    return new AppError(error.message);
-  }
-
+  // Plain Errors (from libraries or services) can contain internal details,
+  // so their text is not sent to the client. Controllers log the original.
   return new AppError("An unknown error occurred");
 }
