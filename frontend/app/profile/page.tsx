@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -70,9 +70,20 @@ const Profile = () => {
   const [isEditing, setIsEditing] = useState(false);
   const [editForm, setEditForm] = useState({ username: "", bio: "" });
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
-  const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+  const [avatarPreviewUrl, setAvatarPreviewUrl] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!avatarFile) {
+      setAvatarPreviewUrl(null);
+      return;
+    }
+
+    const previewUrl = URL.createObjectURL(avatarFile);
+    setAvatarPreviewUrl(previewUrl);
+    return () => URL.revokeObjectURL(previewUrl);
+  }, [avatarFile]);
 
   const profileQuery = useQuery({
     queryKey: ["profile"],
@@ -92,7 +103,7 @@ const Profile = () => {
   const startEditing = () => {
     setEditForm({ username: profile.username, bio: profile.bio || "" });
     setAvatarFile(null);
-    setAvatarPreview(null);
+    setAvatarPreviewUrl(null);
     setEditError(null);
     setIsEditing(true);
   };
@@ -100,15 +111,19 @@ const Profile = () => {
   const cancelEditing = () => {
     setIsEditing(false);
     setAvatarFile(null);
-    setAvatarPreview(null);
+    setAvatarPreviewUrl(null);
     setEditError(null);
   };
 
   const handleAvatarChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = event.target.files?.[0];
     if (!selectedFile) return;
+    if (!selectedFile.type.startsWith("image/")) {
+      setEditError("Please select a valid image file.");
+      return;
+    }
+    setEditError(null);
     setAvatarFile(selectedFile);
-    setAvatarPreview(URL.createObjectURL(selectedFile));
   };
 
   const saveProfile = async () => {
@@ -126,7 +141,7 @@ const Profile = () => {
       queryClient.invalidateQueries({ queryKey: ["profile-stats"] });
       setIsEditing(false);
       setAvatarFile(null);
-      setAvatarPreview(null);
+      setAvatarPreviewUrl(null);
     } catch (error: any) {
       setEditError(getApiErrorMessage(error, "Failed to save changes"));
     } finally {
@@ -386,7 +401,7 @@ const Profile = () => {
                 <label className="group relative h-24 w-24 cursor-pointer">
                   <img
                     src={
-                      avatarPreview ||
+                      avatarPreviewUrl ||
                       getAvatarUrl(profile.avatar, profile.username)
                     }
                     alt="Avatar"
