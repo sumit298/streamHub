@@ -51,7 +51,13 @@ const FollowController = {
         throw new NotFoundError("User not found");
       }
 
-      const totalStreams = await Stream.countDocuments({ userId });
+      const userStreams = await Stream.find({ userId }).select("stats.maxViewers");
+      const totalStreams = userStreams.length;
+      let totalViews = 0;
+      for (const userStream of userStreams) {
+        totalViews += (userStream as any).stats?.maxViewers || 0;
+      }
+
       if (!user.stats) {
         user.stats = {
           totalStreams: 0,
@@ -62,6 +68,7 @@ const FollowController = {
         };
       }
       user.stats.totalStreams = totalStreams;
+      user.stats.totalViews = totalViews;
 
       res.json({ success: true, user });
     } catch (error) {
