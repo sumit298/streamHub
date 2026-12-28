@@ -13,6 +13,7 @@ import {
 } from "mediasoup/types";
 import type NotificationService from "./NotificationService";
 import { notificationTemplates } from "@utils/notificationTemplates";
+import { ForbiddenError } from "@appTypes/error.types";
 
 interface StreamStats {
   viewers: number;
@@ -335,6 +336,20 @@ class StreamService {
   }
 
   /**
+ * Only the user who created a stream may broadcast into it.
+ */
+  private async requireStreamOwner(
+    streamId: string,
+    userId: string,
+  ): Promise<void> {
+    const ownedStream =
+      userId && (await Stream.exists({ id: streamId, userId }));
+    if (!ownedStream) {
+      throw new ForbiddenError("Only the streamer can broadcast to this stream");
+    }
+  }
+
+  /**
    * Create WebRTC transport
    *
    * LEARNING: Using discriminated union (TransportDirection) ensures
@@ -349,6 +364,10 @@ class StreamService {
       // LEARNING: Type guard - runtime validation that matches TypeScript type
       if (!["send", "recv"].includes(direction)) {
         throw new Error("Invalid transport direction");
+      }
+
+      if(direction === 'send'){
+        await this.requireStreamOwner(roomId, userId);
       }
 
       const transportData = await this.mediaService.createWebRtcTransport(
@@ -406,6 +425,7 @@ class StreamService {
     isScreenShare = false,
   ): Promise<ProducerData | null> {
     try {
+      await this.requireStreamOwner(roomId, userId);
       const producer = await this.mediaService.produce(
         roomId,
         userId,
