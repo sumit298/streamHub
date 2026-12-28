@@ -142,7 +142,7 @@ const Dashboard = () => {
     });
 
     dashboardSocket.on(
-      "viewer-count",
+      "viewer-count-update",
       ({ streamId, count }: { streamId: string; count: number }) => {
         setViewerCounts((previousCounts) => ({ ...previousCounts, [streamId]: count }));
       },

@@ -35,6 +35,18 @@ interface ActiveConnection {
   connectedAt: number;
 }
 
+function viewerCountRoom(streamId: string): string {
+  return `viewer-count:${streamId}`;
+}
+
+function broadcastViewerCountUpdate(
+  io: SocketIOServer,
+  streamId: string,
+  count: number,
+): void {
+  io.to(viewerCountRoom(streamId)).emit("viewer-count-update", { streamId, count });
+}
+
 export function registerStreamHandlers(
   socket: AuthenticatedSocket,
   services: Services,
@@ -132,6 +144,7 @@ export function registerStreamHandlers(
 
       // Broadcast viewer count to all in room
       io.to(`room:${data.streamId}`).emit("viewer-count", viewerCount);
+      broadcastViewerCountUpdate(io, data.streamId, viewerCount);
       logger.debug(
         `📊 Emitted viewer-count: ${viewerCount} to room:${data.streamId}`,
       );
@@ -180,10 +193,11 @@ export function registerStreamHandlers(
         const userId = (s as unknown as { userId?: string }).userId;
         if (userId) uniqueUsers.add(userId);
       });
-      const viewerCount = uniqueUsers.size - 1; // Subtract streamer
+      const viewerCount = Math.max(0, uniqueUsers.size - 1); // Subtract streamer
 
-      // Send current count to this socket
-      socket.emit("viewer-count", viewerCount);
+      // Hear later changes, and get the current count right away
+      socket.join(viewerCountRoom(streamId));
+      socket.emit("viewer-count-update", { streamId, count: viewerCount });
 
       logger.debug(`Sent viewer count for stream ${streamId}: ${viewerCount}`);
     } catch (error) {
@@ -231,6 +245,7 @@ export function registerStreamHandlers(
           });
           const finalCount = Math.max(0, uniqueUsers.size - 1); // Subtract streamer
           io.to(roomId).emit("viewer-count", finalCount);
+          broadcastViewerCountUpdate(io, streamId, finalCount);
 
           // Update DB stats in background
           updateViewerStats(streamId, finalCount).catch((err) =>
