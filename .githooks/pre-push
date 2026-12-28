@@ -1,0 +1,24 @@
+#!/bin/sh
+# Runs before every `git push` and stops the push if a check fails.
+# Turn on once per clone: git config core.hooksPath .githooks
+# Skip in an emergency:   git push --no-verify
+
+repo_root=$(git rev-parse --show-toplevel)
+
+run_check() {
+  app=$1
+  script=$2
+  echo "Checking $app: yarn $script"
+  if ! (cd "$repo_root/$app" && yarn --silent "$script"); then
+    echo "Push stopped: 'yarn $script' failed in $app/"
+    exit 1
+  fi
+}
+
+run_check backend format:check
+run_check backend build
+run_check frontend format:check
+run_check frontend lint
+run_check frontend build
+
+echo "All checks passed, pushing."
