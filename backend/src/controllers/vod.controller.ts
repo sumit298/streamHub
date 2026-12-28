@@ -307,6 +307,10 @@ const VodController = {
         throw new ValidationError("Invalid recording format");
       }
 
+      if(!recordingId.startsWith(`${streamId}-`)){
+        throw new ValidationError('Recording does not belong to this stream')
+      }
+
       const filePath = path.resolve(RECORDINGS_ROOT, `${recordingId}.webm`);
       if (!filePath.startsWith(RESOLVED_RECORDINGS_ROOT + path.sep)) {
         throw new ValidationError("Invalid recording path");
