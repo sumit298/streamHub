@@ -149,11 +149,10 @@ streamSchema.index({
     }
 });
 
-streamSchema.pre('save', function (next) {
+streamSchema.pre('save', function () {
     if (this.isModified('endedAt') && this.endedAt && this.startedAt) {
         this.duration = this.endedAt.getTime() - this.startedAt.getTime();
     }
-    next();
 })
 
 streamSchema.virtual('formattedDuration').get(function () {

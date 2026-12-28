@@ -282,7 +282,7 @@ class StreamService {
         const streamDoc = await Stream.findOne({ id: streamId });
         if (streamDoc) {
           // LEARNING: .toObject() converts Mongoose Document to plain object
-          stream = streamDoc.toObject();
+          stream = streamDoc.toObject() as unknown as StreamObject;
         }
       } catch (dbError) {
         this.logger.warn("Database query failed:", dbError);
@@ -424,7 +424,7 @@ class StreamService {
             isPending: false,
             startedAt: new Date(),
           },
-          { new: true },
+          { returnDocument: "after" },
         ).populate("userId", "username avatar")) as unknown as PopulatedStream;
 
         if (
@@ -558,7 +558,7 @@ class StreamService {
       // if (!stream) {
       const streamDoc = await Stream.findOne({ id: streamId });
       if (streamDoc) {
-        stream = streamDoc.toObject();
+        stream = streamDoc.toObject() as unknown as StreamObject;
       } else {
         throw new Error("Stream not found");
       }
@@ -666,7 +666,7 @@ class StreamService {
         return null;
       }
 
-      return streamDoc.toObject();
+      return streamDoc.toObject() as unknown as StreamObject;
     } catch (error) {
       this.logger.error("Error getting stream info", error);
       throw error;

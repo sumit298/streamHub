@@ -1,6 +1,7 @@
 import mongoose, { Document, Schema } from 'mongoose';
 
 export interface IAIStreamer extends Document {
+  id: string;
   ownerId: mongoose.Types.ObjectId;
   streamId: string;
   topic: string;
