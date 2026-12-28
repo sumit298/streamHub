@@ -96,7 +96,7 @@ const VodController = {
         .populate("userId", "username avatar");
 
       const transformedVods = vods.map((vod) => {
-        const vodObj = vod.toObject() as PopulatedVod;
+        const vodObj = vod.toObject() as unknown as PopulatedVod;
         if (vodObj.userId && !vodObj.userId.avatar) {
           vodObj.userId.avatar = generateAvatarUrl(vodObj.userId.username);
         }
@@ -137,7 +137,7 @@ const VodController = {
       );
       if (!vod) throw new NotFoundError("VOD not found");
 
-      const vodObj = vod.toObject() as PopulatedVod;
+      const vodObj = vod.toObject() as unknown as PopulatedVod;
       if (vodObj.userId && !vodObj.userId.avatar) {
         vodObj.userId.avatar = generateAvatarUrl(vodObj.userId.username);
       }
@@ -168,7 +168,7 @@ const VodController = {
         req.params.id,
         { $inc: { views: 1 } },
         {
-          new: true,
+          returnDocument: "after",
         },
       );
 

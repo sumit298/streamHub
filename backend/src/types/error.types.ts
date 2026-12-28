@@ -1,4 +1,4 @@
-import { MongoServerError } from "mongodb";
+import { mongo } from "mongoose";
 
 export enum ErrorCode {
   // Auth errors
@@ -108,12 +108,12 @@ export class ServiceUnavailableError extends AppError {
   }
 }
 
-export function isMongoError(error: unknown): error is MongoServerError {
+export function isMongoError(error: unknown): error is mongo.MongoServerError {
   return (
     typeof error === "object" &&
     error !== null &&
     "code" in error &&
-    typeof (error as MongoServerError).code === "number"
+    typeof (error as mongo.MongoServerError).code === "number"
   );
 }
 

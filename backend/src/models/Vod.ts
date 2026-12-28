@@ -6,7 +6,7 @@ interface IVOD extends Document {
   title: string;
   description?: string;
   category?: string;
-  thumbnail?: string;
+  thumbnail?: string | null;
 
   filename?: string;
   fileSize?: number;

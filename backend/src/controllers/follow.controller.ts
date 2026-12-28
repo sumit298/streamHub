@@ -99,7 +99,7 @@ const FollowController = {
 
       await Follow.create({
         followerId,
-        followingId: userId,
+        followingId: userToFollow._id,
       });
 
       await User.findByIdAndUpdate(userId, {

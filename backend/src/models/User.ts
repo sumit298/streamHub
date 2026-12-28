@@ -111,18 +111,15 @@ userSchema.index({ createdAt: -1 });
 userSchema.index({ "stats.totalViews": -1 });
 userSchema.index({ role: 1 });
 
-userSchema.pre("save", async function (next) {
+// Mongoose 9: pre hooks no longer get next(). An async hook finishes when it
+// returns, and an error thrown inside it (e.g. from bcrypt) fails the save.
+userSchema.pre("save", async function () {
   this.updatedAt = new Date();
 
-  if (!this.isModified("password")) return next();
+  if (!this.isModified("password")) return;
 
-  try {
-    const salt = await bcrypt.genSalt(12);
-    this.password = await bcrypt.hash(this.password, salt);
-    next();
-  } catch (error) {
-    next(error as Error);
-  }
+  const salt = await bcrypt.genSalt(12);
+  this.password = await bcrypt.hash(this.password, salt);
 });
 
 userSchema.methods.comparePassword = async function (

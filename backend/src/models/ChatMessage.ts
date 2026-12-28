@@ -163,7 +163,7 @@ chatMessageSchema.index({ type: 1, streamId: 1 });
 // TTL index for automatic cleanup of old messages (optional)
 chatMessageSchema.index({ timestamp: 1 }, { expireAfterSeconds: 2592000 }); // 30 days
 
-chatMessageSchema.pre("save", function (next) {
+chatMessageSchema.pre("save", function () {
   if (this.isModified("content")) {
     this.metadata.contentLength = this.content.length;
   }
@@ -174,7 +174,6 @@ chatMessageSchema.pre("save", function (next) {
       0,
     );
   }
-  next();
 });
 
 chatMessageSchema.virtual("totalReactions").get(function () {
