@@ -80,6 +80,17 @@ Real values go in `.env.local` (development) and on the server (production). All
 | backend | `yarn docker:up` / `docker:down` | Local MongoDB, Redis, RabbitMQ, Prometheus, Grafana |
 | frontend | `yarn dev` / `yarn build` / `yarn start` | Next.js dev / production build / serve |
 | frontend | `yarn lint` | ESLint |
+| both | `yarn format:check` | Prettier check (older files are listed in `.prettierignore`) |
+
+### Checks before every push
+
+Run this once after cloning:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+From then on, `git push` first runs the Prettier check and build for both apps, plus the frontend lint, and stops if one fails. CI runs the same checks. To skip them in an emergency: `git push --no-verify`.
 
 ## Project structure
 

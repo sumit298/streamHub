@@ -23,6 +23,10 @@ jobs:
         working-directory: ./backend
         run: yarn install --frozen-lockfile
 
+      - name: Prettier check
+        working-directory: ./backend
+        run: yarn format:check
+
       - name: TypeScript build
         working-directory: ./backend
         run: yarn build
@@ -43,6 +47,14 @@ jobs:
         working-directory: ./frontend
         run: yarn install --frozen-lockfile
 
+      - name: Prettier check
+        working-directory: ./frontend
+        run: yarn format:check
+
       - name: Lint
         working-directory: ./frontend
         run: yarn lint
+
+      - name: Build
+        working-directory: ./frontend
+        run: yarn build
