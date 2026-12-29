@@ -11,6 +11,13 @@ import ViewerStats from "@/components/ViewerStats";
 import MediaStatsOverlay from "@/components/MediaStatsOverlay";
 import { RECORDING_CONFIG, getRecorderOptions } from "@/lib/recordingConfig";
 
+// "ideal" falls back to a lower size if the camera can't do 720p.
+const CAMERA_QUALITY = {
+  width: { ideal: 1280 },
+  height: { ideal: 720 },
+  frameRate: { ideal: 30 },
+};
+
 const StreamsPage = ({ isStreamer = true }) => {
   const params = useParams();
   const { user } = useAuth();
@@ -263,7 +270,7 @@ const StreamsPage = ({ isStreamer = true }) => {
   const requestPermissions = async () => {
     try {
       const mediaStream = await navigator.mediaDevices.getUserMedia({
-        video: true,
+        video: CAMERA_QUALITY,
         audio: true,
       });
 
@@ -308,7 +315,7 @@ const StreamsPage = ({ isStreamer = true }) => {
       const audioEnabled = audioTrack?.enabled ?? true;
 
       const newStream = await navigator.mediaDevices.getUserMedia({
-        video: { deviceId: { exact: deviceId } },
+        video: { ...CAMERA_QUALITY, deviceId: { exact: deviceId } },
         audio: { deviceId: { exact: selectedDevices.microphoneId } },
       });
 
@@ -348,7 +355,10 @@ const StreamsPage = ({ isStreamer = true }) => {
       const audioEnabled = audioTrack?.enabled ?? true;
 
       const newStream = await navigator.mediaDevices.getUserMedia({
-        video: { deviceId: { exact: selectedDevices.cameraId } },
+        video: {
+          ...CAMERA_QUALITY,
+          deviceId: { exact: selectedDevices.cameraId },
+        },
         audio: { deviceId: { exact: deviceId } },
       });
 
