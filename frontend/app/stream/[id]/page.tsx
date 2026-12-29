@@ -11,11 +11,17 @@ import ViewerStats from "@/components/ViewerStats";
 import MediaStatsOverlay from "@/components/MediaStatsOverlay";
 import { RECORDING_CONFIG, getRecorderOptions } from "@/lib/recordingConfig";
 
+// "ideal" falls back to a lower size if the camera can't do 720p.
+const CAMERA_QUALITY = {
+  width: { ideal: 1280 },
+  height: { ideal: 720 },
+  frameRate: { ideal: 30 },
+};
+
 const StreamsPage = ({ isStreamer = true }) => {
   const params = useParams();
   const { user } = useAuth();
   const videoRef = useRef<HTMLVideoElement>(null);
-  const chunkIndexRef = useRef<number>(0); // Ref to track chunk index for recording
   // Refs so the onended callback always sees the latest values (avoids stale closure)
   const videoProducerRef = useRef<types.Producer | null>(null);
   const audioProducerRef = useRef<types.Producer | null>(null);
@@ -61,12 +67,12 @@ const StreamsPage = ({ isStreamer = true }) => {
   const [showEndStreamModal, setShowEndStreamModal] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [isStopping, setIsStopping] = useState(false);
-  const [mediaRecorder, setMediaRecorder] = useState<MediaRecorder | null>(
-    null,
-  );
   const [isRecording, setIsRecording] = useState(false);
-  const recordingIdRef = useRef<string | null>(null);
-  const recordingStartTimeRef = useRef<number | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  // Latest camera stream, for the screen share onended callback.
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  // Recording requests run one after another, in order.
+  const recordingQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [availableDevices, setAvailableDevices] = useState<{
     cameras: MediaDeviceInfo[];
     microphones: MediaDeviceInfo[];
@@ -80,6 +86,10 @@ const StreamsPage = ({ isStreamer = true }) => {
     category?: string;
   } | null>(null);
   const [showMobileChat, setShowMobileChat] = useState(false);
+
+  useEffect(() => {
+    cameraStreamRef.current = stream;
+  }, [stream]);
 
   useEffect(() => {
     // Detect mobile device
@@ -266,7 +276,7 @@ const StreamsPage = ({ isStreamer = true }) => {
   const requestPermissions = async () => {
     try {
       const mediaStream = await navigator.mediaDevices.getUserMedia({
-        video: true,
+        video: CAMERA_QUALITY,
         audio: true,
       });
 
@@ -311,7 +321,7 @@ const StreamsPage = ({ isStreamer = true }) => {
       const audioEnabled = audioTrack?.enabled ?? true;
 
       const newStream = await navigator.mediaDevices.getUserMedia({
-        video: { deviceId: { exact: deviceId } },
+        video: { ...CAMERA_QUALITY, deviceId: { exact: deviceId } },
         audio: { deviceId: { exact: selectedDevices.microphoneId } },
       });
 
@@ -351,7 +361,10 @@ const StreamsPage = ({ isStreamer = true }) => {
       const audioEnabled = audioTrack?.enabled ?? true;
 
       const newStream = await navigator.mediaDevices.getUserMedia({
-        video: { deviceId: { exact: selectedDevices.cameraId } },
+        video: {
+          ...CAMERA_QUALITY,
+          deviceId: { exact: selectedDevices.cameraId },
+        },
         audio: { deviceId: { exact: deviceId } },
       });
 
@@ -551,27 +564,13 @@ const StreamsPage = ({ isStreamer = true }) => {
     setIsStopping(true);
 
     try {
-      if (mediaRecorder && isRecording && recordingIdRef.current) {
-        const id = recordingIdRef.current;
-        const startTime = recordingStartTimeRef.current;
-        mediaRecorder.onstop = async () => {
-          const durationMs = startTime ? Date.now() - startTime : 0;
-          try {
-            await api.post("/api/vods/recording-end", {
-              streamId: params.id,
-              recordingId: id,
-              durationMs,
-            });
-            console.log("Recording ended successfully");
-          } catch (err) {
-            console.error("Failed to end recording:", err);
-          }
-        };
-        mediaRecorder.stop();
-        recordingIdRef.current = null;
-        recordingStartTimeRef.current = null;
-        setIsRecording(false);
+      if (isRecording) {
+        toast("Saving recording, keep this page open", {
+          position: "bottom-left",
+        });
       }
+      await stopRecording();
+      setIsRecording(false);
 
       if (producer) {
         producer.video?.close();
@@ -584,6 +583,9 @@ const StreamsPage = ({ isStreamer = true }) => {
       }
 
       const { data } = await api.post(`/api/streams/${params.id}/end`);
+
+      // The backend publishes only saved recordings, so wait for them first.
+      await recordingQueueRef.current;
 
       // Notify backend that stream ended
       socket?.emit("stream-ended", { streamId: params.id });
@@ -618,93 +620,106 @@ const StreamsPage = ({ isStreamer = true }) => {
     }
   };
 
-  const toggleRecording = async () => {
-    if (isRecording &&mediaRecorder && recordingIdRef.current) {
-      const id = recordingIdRef.current;
-      const startTime = recordingStartTimeRef.current;
-      mediaRecorder.onstop = async () => {
-        const durationMs = startTime ? Date.now() - startTime : 0;
-        try {
-          await api.post("/api/vods/recording-end", {
-            streamId: params.id,
-            recordingId: id,
-            durationMs,
-          });
-          console.log("Recording ended successfully");
-        } catch (err) {
-          console.error("Failed to end recording:", err);
-        }
-      };
-      mediaRecorder.stop();
-      setMediaRecorder(null);
-      recordingIdRef.current = null;
-      recordingStartTimeRef.current = null;
-      toast.success("Recording stopped", { position: "bottom-left" });
-      setIsRecording(false);
-    }
-    else {
-      startRecording();
+  const uploadChunk = async (
+    recordingId: string,
+    chunkIndex: number,
+    chunk: Blob,
+    attempts = 0,
+  ): Promise<void> => {
+    const formData = new FormData();
+    formData.append("chunk", chunk);
+    formData.append("streamId", params.id as string);
+    formData.append("recordingId", recordingId);
+    formData.append("chunkIndex", chunkIndex.toString());
+    try {
+      await api.post("/api/vods/upload-chunk", formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+        timeout: 120000,
+      });
+    } catch (error) {
+      if (attempts < 3) {
+        await new Promise((resolve) =>
+          setTimeout(resolve, 1000 * (attempts + 1)),
+        );
+        return uploadChunk(recordingId, chunkIndex, chunk, attempts + 1);
+      }
+      console.error("Upload chunk failed:", error);
+      toast.error("Part of your recording could not be uploaded", {
+        id: "recording-upload-failed",
+        position: "bottom-left",
+      });
     }
   };
 
-  const makeChunkHandler =
-    (recordingIdSource: () => string | null) => async (e: BlobEvent) => {
-      if (e.data.size === 0) return;
-      const index = chunkIndexRef.current++;
-      const blob = e.data;
-      const recordingId = recordingIdSource();
-      if(!recordingId) {
-        return;
-      }
+  const endRecording = async (recordingId: string, durationMs: number) => {
+    try {
+      await api.post(
+        "/api/vods/recording-end",
+        { streamId: params.id, recordingId, durationMs },
+        { timeout: 120000 },
+      );
+    } catch (error) {
+      console.error("Failed to end recording:", error);
+      toast.error("Your recording could not be saved", {
+        position: "bottom-left",
+      });
+    }
+  };
 
-      const tryUpload = async (attempts = 0): Promise<void> => {
-        const formData = new FormData();
-        formData.append("chunk", blob);
-        formData.append("streamId", params.id as string);
-        formData.append("recordingId", recordingId);
-        formData.append("chunkIndex", index.toString());
-        try {
-          await api.post("/api/vods/upload-chunk", formData, {
-            headers: { "Content-Type": "multipart/form-data" },
-          });
-        } catch (error) {
-          if (attempts < 3) {
-            await new Promise((resolve) =>
-              setTimeout(resolve, 1000 * (attempts + 1)),
-            ); // Exponential backoff
-            return tryUpload(attempts + 1);
-          }
-          console.error("Upload chunk failed:", error);
-        }
-      };
-      tryUpload();
+  const startRecording = (mediaStream: MediaStream) => {
+    // Local to this recording: the last chunk arrives after stop().
+    const startTime = Date.now();
+    const recordingId = `${params.id}-${startTime}`;
+    let nextChunkIndex = 0;
+
+    const recorder = new MediaRecorder(mediaStream, getRecorderOptions());
+    recorder.ondataavailable = (event) => {
+      if (event.data.size === 0) return;
+      const chunkIndex = nextChunkIndex++;
+      recordingQueueRef.current = recordingQueueRef.current.then(() =>
+        uploadChunk(recordingId, chunkIndex, event.data),
+      );
     };
-
-  const startRecording = () => {
-    // Use screen stream if screen sharing is active, otherwise use camera stream
-    const recordStream =
-      isScreenSharing && screenStream ? screenStream : stream;
-    if (!recordStream) return;
-
-    const recordingId = `${params.id}-${Date.now()}`;
-    recordingIdRef.current = recordingId;
-    recordingStartTimeRef.current = Date.now();
-
-    const recorderOptions = getRecorderOptions();
-    console.log(
-      "🎥 Recording with:",
-      recorderOptions.mimeType,
-      "id:",
-      recordingId,
-    );
-
-    const recorder = new MediaRecorder(recordStream, recorderOptions);
-    chunkIndexRef.current = 0; // Reset chunk index for new recording
-    recorder.ondataavailable = makeChunkHandler(() => recordingIdRef.current);
-    recorder.onerror = () => toast.error("Recording error, please restart recording", { position: "bottom-left" });
+    recorder.onstop = () => {
+      const durationMs = Date.now() - startTime;
+      recordingQueueRef.current = recordingQueueRef.current.then(() =>
+        endRecording(recordingId, durationMs),
+      );
+    };
+    recorder.onerror = () =>
+      toast.error("Recording error, please restart recording", {
+        position: "bottom-left",
+      });
 
     recorder.start(RECORDING_CONFIG.chunks.intervalMs);
-    setMediaRecorder(recorder);
+    recorderRef.current = recorder;
+  };
+
+  // Resolves once the last chunk is in the queue.
+  const stopRecording = async () => {
+    const recorder = recorderRef.current;
+    recorderRef.current = null;
+    if (!recorder || recorder.state === "inactive") return;
+    await new Promise((resolve) => {
+      recorder.addEventListener("stop", resolve);
+      recorder.stop();
+    });
+  };
+
+  const toggleRecording = () => {
+    if (isStopping) return;
+
+    if (isRecording) {
+      stopRecording();
+      setIsRecording(false);
+      toast.success("Recording stopped", { position: "bottom-left" });
+      return;
+    }
+
+    // Use screen stream if screen sharing is active, otherwise use camera stream
+    const mediaStream = isScreenSharing && screenStream ? screenStream : stream;
+    if (!mediaStream) return;
+    startRecording(mediaStream);
     setIsRecording(true);
   };
 
@@ -724,49 +739,9 @@ const StreamsPage = ({ isStreamer = true }) => {
       screenStreamRef.current = screenMediaStream;
 
       // Switch recording to screen share only if recording is active
-      if (isRecording && mediaRecorder) {
-        mediaRecorder.stop();
-
-        // Finalize the camera recording before starting screen recording
-        if (recordingIdRef.current) {
-          const durationMs = recordingStartTimeRef.current
-            ? Date.now() - recordingStartTimeRef.current
-            : 0;
-          api
-            .post("/api/vods/recording-end", {
-              streamId: params.id,
-              recordingId: recordingIdRef.current,
-              durationMs,
-            })
-            .catch((err) =>
-              console.error("recording-end (camera→screen) failed:", err),
-            );
-        }
-
-        const screenRecordingId = `${params.id}-${Date.now()}`;
-        recordingIdRef.current = screenRecordingId;
-        recordingStartTimeRef.current = Date.now();
-
-        const recorderOptions = getRecorderOptions();
-        console.log(
-          "🎥 Screen recording with:",
-          recorderOptions.mimeType,
-          "id:",
-          screenRecordingId,
-        );
-
-        const screenRecorder = new MediaRecorder(
-          screenMediaStream,
-          recorderOptions,
-        );
-
-        chunkIndexRef.current = 0; // Reset chunk index for new recording
-        screenRecorder.ondataavailable = makeChunkHandler(
-          () => recordingIdRef.current,
-        );
-        screenRecorder.onerror = () => toast.error("Recording error, please restart recording", { position: "bottom-left" });
-        screenRecorder.start(RECORDING_CONFIG.chunks.intervalMs);
-        setMediaRecorder(screenRecorder);
+      if (recorderRef.current) {
+        stopRecording();
+        startRecording(screenMediaStream);
       }
 
       // produce screen video
@@ -820,6 +795,11 @@ const StreamsPage = ({ isStreamer = true }) => {
         setScreenProducers(null);
         setScreenStream(null);
         setIsScreenSharing(false);
+        // Switch recording back to camera only if recording is active
+        if (recorderRef.current && cameraStreamRef.current) {
+          stopRecording();
+          startRecording(cameraStreamRef.current);
+        }
         toast.success("Screen sharing stopped", { position: "bottom-left" });
       };
       toast.success("Screen sharing started", { position: "bottom-left" });
@@ -869,23 +849,9 @@ const StreamsPage = ({ isStreamer = true }) => {
     }
 
     // Switch recording back to camera only if recording is active
-    if (isRecording && mediaRecorder && stream) {
-      mediaRecorder.stop();
-
-      const cameraRecordingId = `${params.id}-${Date.now()}`;
-      recordingIdRef.current = cameraRecordingId;
-      recordingStartTimeRef.current = Date.now();
-
-      const recorderOptions = getRecorderOptions();
-
-      const cameraRecorder = new MediaRecorder(stream, recorderOptions);
-      chunkIndexRef.current = 0; // Reset chunk index for new recording
-      cameraRecorder.ondataavailable = makeChunkHandler(
-        () => recordingIdRef.current,
-      );
-      cameraRecorder.onerror = () => toast.error("Recording error, Please restart recording", { position: "bottom-left" });
-      cameraRecorder.start(RECORDING_CONFIG.chunks.intervalMs);
-      setMediaRecorder(cameraRecorder);
+    if (recorderRef.current && stream) {
+      stopRecording();
+      startRecording(stream);
     }
 
     setIsScreenSharing(false);
