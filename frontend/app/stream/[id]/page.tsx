@@ -69,6 +69,8 @@ const StreamsPage = ({ isStreamer = true }) => {
   const [isStopping, setIsStopping] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  // Latest camera stream, for the screen share onended callback.
+  const cameraStreamRef = useRef<MediaStream | null>(null);
   // Recording requests run one after another, in order.
   const recordingQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [availableDevices, setAvailableDevices] = useState<{
@@ -84,6 +86,10 @@ const StreamsPage = ({ isStreamer = true }) => {
     category?: string;
   } | null>(null);
   const [showMobileChat, setShowMobileChat] = useState(false);
+
+  useEffect(() => {
+    cameraStreamRef.current = stream;
+  }, [stream]);
 
   useEffect(() => {
     // Detect mobile device
@@ -638,6 +644,10 @@ const StreamsPage = ({ isStreamer = true }) => {
         return uploadChunk(recordingId, chunkIndex, chunk, attempts + 1);
       }
       console.error("Upload chunk failed:", error);
+      toast.error("Part of your recording could not be uploaded", {
+        id: "recording-upload-failed",
+        position: "bottom-left",
+      });
     }
   };
 
@@ -650,6 +660,9 @@ const StreamsPage = ({ isStreamer = true }) => {
       );
     } catch (error) {
       console.error("Failed to end recording:", error);
+      toast.error("Your recording could not be saved", {
+        position: "bottom-left",
+      });
     }
   };
 
@@ -782,6 +795,11 @@ const StreamsPage = ({ isStreamer = true }) => {
         setScreenProducers(null);
         setScreenStream(null);
         setIsScreenSharing(false);
+        // Switch recording back to camera only if recording is active
+        if (recorderRef.current && cameraStreamRef.current) {
+          stopRecording();
+          startRecording(cameraStreamRef.current);
+        }
         toast.success("Screen sharing stopped", { position: "bottom-left" });
       };
       toast.success("Screen sharing started", { position: "bottom-left" });
